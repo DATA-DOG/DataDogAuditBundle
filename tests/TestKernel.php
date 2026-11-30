@@ -17,8 +17,10 @@ class TestKernel extends Kernel
 {
     private ?string $projectDir = null;
 
-    public function __construct(private readonly array $dataDogAuditConfig = [])
-    {
+    public function __construct(
+        private readonly array $dataDogAuditConfig = [],
+        private readonly array $dbalConfig = ['driver' => 'pdo_sqlite'],
+    ) {
         parent::__construct('test', true);
     }
 
@@ -44,7 +46,7 @@ class TestKernel extends Kernel
                 ],
             ]);
             $container->loadFromExtension('doctrine', [
-                'dbal' => ['driver' => 'pdo_sqlite'],
+                'dbal' => $this->dbalConfig,
                 'orm' => [
                     'auto_mapping' => false,
                     'mappings' => [

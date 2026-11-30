@@ -14,9 +14,9 @@ abstract class OrmTestCase extends TestCase
 {
     protected KernelInterface $kernel;
 
-    protected function bootKernel(array $dataDogAuditConfig): void
+    protected function bootKernel(array $dataDogAuditConfig, array $dbalConfig = ['driver' => 'pdo_sqlite']): void
     {
-        $this->kernel = new TestKernel($dataDogAuditConfig);
+        $this->kernel = new TestKernel($dataDogAuditConfig, $dbalConfig);
         $this->kernel->boot();
     }
 

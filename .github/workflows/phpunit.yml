@@ -17,6 +17,31 @@ jobs:
             matrix:
                 php: ['8.1', '8.2', '8.3', '8.4']
 
+        # for the tests of the audit-logs:delete-old-logs command
+        services:
+            postgres:
+                image: postgres:16
+                env:
+                    POSTGRES_PASSWORD: audit
+                    POSTGRES_DB: audit
+                ports:
+                    - 5432:5432
+                options: >-
+                    --health-cmd "pg_isready -h 127.0.0.1"
+                    --health-interval 5s
+                    --health-retries 20
+            mysql:
+                image: mysql:8.4
+                env:
+                    MYSQL_ROOT_PASSWORD: audit
+                    MYSQL_DATABASE: audit
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd "mysqladmin ping -h 127.0.0.1 -paudit"
+                    --health-interval 5s
+                    --health-retries 20
+
         steps:
             -   name: Checkout
                 uses: actions/checkout@v2
@@ -49,3 +74,6 @@ jobs:
 
             -   name: Run test suite
                 run: vendor/bin/phpunit --verbose
+                env:
+                    AUDIT_TEST_POSTGRESQL_URL: postgresql://postgres:audit@127.0.0.1:5432/audit?serverVersion=16
+                    AUDIT_TEST_MYSQL_URL: mysql://root:audit@127.0.0.1:3306/audit

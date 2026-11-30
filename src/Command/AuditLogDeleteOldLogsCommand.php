@@ -6,6 +6,7 @@ namespace DataDog\AuditBundle\Command;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -53,10 +54,16 @@ class AuditLogDeleteOldLogsCommand extends Command
         $auditLogStartRecordId = $result['id'];
         $auditAssociativeStartRecordId = max($result['source_id'], $result['target_id'], $result['blame_id']);
 
-        $count = $this->deleteFromAuditLogs($auditLogStartRecordId);
+        $isPostgreSql = $this->connection->getDatabasePlatform() instanceof PostgreSQLPlatform;
+
+        $count = $isPostgreSql
+            ? $this->deleteFromAuditLogsOnPostgreSql($auditLogStartRecordId)
+            : $this->deleteFromAuditLogs($auditLogStartRecordId);
         $output->writeln(sprintf('<info> %s records from audit_logs deleted!</info>', $count));
 
-        $count = $this->deleteFromAuditAssociations($auditAssociativeStartRecordId);
+        $count = $isPostgreSql
+            ? $this->deleteFromAuditAssociationsOnPostgreSql($auditAssociativeStartRecordId)
+            : $this->deleteFromAuditAssociations($auditAssociativeStartRecordId);
         $output->writeln(sprintf('<info> %s records from audit_associations deleted!</info>', $count));
 
         return 0;
@@ -100,6 +107,54 @@ class AuditLogDeleteOldLogsCommand extends Command
         } while ($deletedRows > 0);
 
         $this->connection->executeQuery('SET FOREIGN_KEY_CHECKS=1');
+
+        return $allRecords;
+    }
+
+    private function deleteFromAuditLogsOnPostgreSql(int $startRecordId): int
+    {
+        // PostgreSQL has no ORDER BY and LIMIT in DELETE
+        $sql = <<<'SQL'
+            DELETE FROM audit_logs
+            WHERE id IN (SELECT id FROM audit_logs WHERE id <= ? ORDER BY id LIMIT 10000)
+            SQL;
+
+        return $this->deleteInBatchesOnPostgreSql($sql, $startRecordId);
+    }
+
+    private function deleteFromAuditAssociationsOnPostgreSql(int $startRecordId): int
+    {
+        // Foreign keys stay checked. Flushes running at the same time can give a newer log a lower
+        // association id, so whatever a remaining log still refers to has to stay.
+        $sql = <<<'SQL'
+            DELETE FROM audit_associations
+            WHERE id IN (
+                SELECT id
+                FROM audit_associations
+                WHERE id <= ?
+                    AND NOT EXISTS (SELECT 1 FROM audit_logs WHERE audit_logs.source_id = audit_associations.id)
+                    AND NOT EXISTS (SELECT 1 FROM audit_logs WHERE audit_logs.target_id = audit_associations.id)
+                    AND NOT EXISTS (SELECT 1 FROM audit_logs WHERE audit_logs.blame_id = audit_associations.id)
+                ORDER BY id
+                LIMIT 10000
+            )
+            SQL;
+
+        return $this->deleteInBatchesOnPostgreSql($sql, $startRecordId);
+    }
+
+    private function deleteInBatchesOnPostgreSql(string $sql, int $startRecordId): int
+    {
+        $allRecords = 0;
+        $stmt = $this->connection->prepare($sql);
+        $stmt->bindValue(1, $startRecordId, ParameterType::INTEGER);
+        do {
+            $startTime = microtime(true);
+            $deletedRows = $stmt->executeStatement();
+            $allRecords += $deletedRows;
+            echo round((microtime(true) - $startTime), 3) . "s ";
+            sleep(1);
+        } while ($deletedRows > 0);
 
         return $allRecords;
     }
